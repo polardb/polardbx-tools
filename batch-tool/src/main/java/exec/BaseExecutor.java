@@ -281,6 +281,17 @@ public abstract class BaseExecutor {
         EventFactory<BatchLineEvent> factory = BatchLineEvent::new;
         RingBuffer<BatchLineEvent> ringBuffer = MyWorkerPool.createRingBuffer(factory);
 
+        // 检查上下文是否一致，确认能否使用上一次的断点继续
+        // 必须先于 producer 构造执行：FileBlockListRecord 会直接按 nextFileIndex 初始化
+        producerExecutionContext.checkAndSetContextString(producerExecutionContext.toString()
+            + consumerExecutionContext.toString());
+        if (producerExecutionContext.getNextFileIndex() > fileLineRecordList.size()) {
+            logger.warn("Ignore out-of-range checkpoint nextFileIndex={} (files={})",
+                producerExecutionContext.getNextFileIndex(), fileLineRecordList.size());
+            producerExecutionContext.setNextFileIndex(0);
+            producerExecutionContext.setNextBlockIndex(0);
+        }
+
         ReadFileProducer producer;
         if (usingBlockReader) {
             producer = new ReadFileWithBlockProducer(producerExecutionContext, ringBuffer, fileLineRecordList);
@@ -289,10 +300,6 @@ public abstract class BaseExecutor {
         }
 
         consumerExecutionContext.setUseMagicSeparator(producer.useMagicSeparator());
-
-        // 检查上下文是否一致，确认能否使用上一次的断点继续
-        producerExecutionContext.checkAndSetContextString(producerExecutionContext.toString() +
-            consumerExecutionContext.toString());
 
         BaseWorkHandler[] consumers = new BaseWorkHandler[consumerNum];
         try {

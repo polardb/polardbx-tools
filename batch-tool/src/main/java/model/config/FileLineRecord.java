@@ -25,18 +25,26 @@ public class FileLineRecord {
      * 从第1行开始
      */
     private final int startLine;
+    /**
+     * 文件来自对象存储时的对象键（可能带目录前缀），下载时必须用完整键而不是本地文件名
+     */
+    private final String storageKey;
 
     public FileLineRecord(String filePath) {
-        this.filePath = filePath;
-        this.startLine = 1;
+        this(filePath, 1, null);
     }
 
     public FileLineRecord(String filePath, int startLine) {
+        this(filePath, startLine, null);
+    }
+
+    public FileLineRecord(String filePath, int startLine, String storageKey) {
         if (startLine <= 0) {
             throw new IllegalArgumentException("Start line starts from 1");
         }
         this.filePath = filePath;
         this.startLine = startLine;
+        this.storageKey = storageKey;
     }
 
     public static List<FileLineRecord> fromFilePaths(List<String> filePaths) {
@@ -46,6 +54,10 @@ public class FileLineRecord {
 
     public String getFilePath() {
         return filePath;
+    }
+
+    public String getStorageKey() {
+        return storageKey;
     }
 
     @Override

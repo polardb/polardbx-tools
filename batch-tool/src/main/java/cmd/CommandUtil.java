@@ -811,11 +811,11 @@ public class CommandUtil {
                     String[] strs = StringUtils.split(s, ConfigConstant.CMD_FILE_LINE_SEPARATOR);
                     if (strs.length == 1) {
                         String fileAbsPath = FileUtil.getFileAbsPath(strs[0], false);
-                        return new FileLineRecord(fileAbsPath);
+                        return new FileLineRecord(fileAbsPath, 1, strs[0]);
                     } else if (strs.length == 2) {
                         String fileAbsPath = FileUtil.getFileAbsPath(strs[0], false);
                         int startLine = Integer.parseInt(strs[1]);
-                        return new FileLineRecord(fileAbsPath, startLine);
+                        return new FileLineRecord(fileAbsPath, startLine, strs[0]);
                     } else {
                         throw new IllegalArgumentException("Illegal file: " + s);
                     }
@@ -844,10 +844,19 @@ public class CommandUtil {
             if (CollectionUtils.isEmpty(filenames)) {
                 throw new IllegalArgumentException("Cannot find target files");
             }
-            List<String> filePaths = filenames.stream()
-                .map(s -> FileUtil.getFileAbsPath(s, false))
-                .collect(Collectors.toList());
-            return FileLineRecord.fromFilePaths(filePaths);
+            List<FileLineRecord> fileLineRecords = new ArrayList<>(filenames.size());
+            for (String filename : filenames) {
+                // 列表结果里可能混有 DDL 文件 不能当数据文件下载导入
+                if (StringUtils.endsWith(filename, ConfigConstant.DDL_FILE_SUFFIX)) {
+                    continue;
+                }
+                fileLineRecords.add(new FileLineRecord(
+                    FileUtil.getFileAbsPath(filename, false), 1, filename));
+            }
+            if (fileLineRecords.isEmpty()) {
+                throw new IllegalArgumentException("Cannot find target files");
+            }
+            return fileLineRecords;
         }
     }
 

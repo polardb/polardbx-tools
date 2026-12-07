@@ -26,10 +26,13 @@ import org.slf4j.LoggerFactory;
 import store.FileStorage;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicReference;
 
 public abstract class ReadFileProducer implements Producer {
 
@@ -73,26 +76,49 @@ public abstract class ReadFileProducer implements Producer {
             // 预下载文件，先不做流水线
             ThreadPoolExecutor producerExecutor = context.getProducerExecutor();
             final CountDownLatch countDownLatch = new CountDownLatch(fileLineRecordList.size());
+            final AtomicReference<Throwable> downloadError = new AtomicReference<>();
             for (FileLineRecord fileRecord : fileLineRecordList) {
                 File file = new File(fileRecord.getFilePath());
-                if (!file.exists()) {
+                if (!file.exists() || file.length() == 0) {
+                    // 对象键可能带目录前缀 下载时不能用本地文件名
+                    final String objectKey = fileRecord.getStorageKey() != null
+                        ? fileRecord.getStorageKey() : file.getName();
+                    // 先下载到临时文件再原子改名 避免中断后残留的半文件被当作有效缓存
+                    final File tmpFile = new File(file.getAbsolutePath() + ".downloading");
                     producerExecutor.submit(() -> {
                         try {
-                            fileStorage.get(file.getName(), file.getAbsolutePath());
+                            File parent = file.getParentFile();
+                            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                                throw new IllegalStateException("Cannot create dir " + parent);
+                            }
+                            FileUtils.deleteQuietly(tmpFile);
+                            fileStorage.get(objectKey, tmpFile.getAbsolutePath());
+                            Files.move(tmpFile.toPath(), file.toPath(),
+                                StandardCopyOption.REPLACE_EXISTING);
                         } catch (Exception e) {
-                            logger.error("Download file {} failed", fileRecord.getFilePath(), e);
+                            FileUtils.deleteQuietly(tmpFile);
+                            logger.error("Download file {} (object key {}) failed",
+                                fileRecord.getFilePath(), objectKey, e);
+                            downloadError.compareAndSet(null, e);
                             throw new RuntimeException(e);
                         } finally {
                             countDownLatch.countDown();
                         }
                     });
+                } else {
+                    // 文件已存在无需下载 但必须释放门闩 否则永久挂起
+                    countDownLatch.countDown();
                 }
                 this.fileList.add(file);
             }
             try {
                 countDownLatch.await();
             } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 throw new RuntimeException(e);
+            }
+            if (downloadError.get() != null) {
+                throw new RuntimeException("Download file failed", downloadError.get());
             }
         }
     }

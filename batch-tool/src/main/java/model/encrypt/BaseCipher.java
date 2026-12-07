@@ -74,4 +74,8 @@ public abstract class BaseCipher {
     public boolean supportBlock() {
         return encryptionConfig.getEncryptionMode().isSupportStreamingBit();
     }
+
+    public EncryptionConfig getEncryptionConfig() {
+        return encryptionConfig;
+    }
 }

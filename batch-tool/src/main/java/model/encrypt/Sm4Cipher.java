@@ -17,61 +17,55 @@
 package model.encrypt;
 
 import model.config.EncryptionConfig;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
-
-import javax.crypto.Cipher;
-import javax.crypto.NoSuchPaddingException;
-import javax.crypto.spec.SecretKeySpec;
-import java.security.InvalidKeyException;
-import java.security.Key;
-import java.security.NoSuchAlgorithmException;
-import java.security.NoSuchProviderException;
-import java.security.Security;
+import org.bouncycastle.crypto.BufferedBlockCipher;
+import org.bouncycastle.crypto.engines.SM4Engine;
+import org.bouncycastle.crypto.paddings.PKCS7Padding;
+import org.bouncycastle.crypto.paddings.PaddedBufferedBlockCipher;
+import org.bouncycastle.crypto.params.KeyParameter;
 
 /**
- * 国密sm4算法
- *
+ * 国密sm4算法（ECB/PKCS7）
+ * 使用 BC 轻量级 API 而非 JCE：shade 后的未签名 fat jar 在 JDK17+ 上
+ * 会因 JCE provider 文件校验失败导致 SM4 不可用
  */
 public class Sm4Cipher extends BaseCipher {
 
-    static {
-        Security.addProvider(new BouncyCastleProvider());
-    }
-    public static final String DEFAULT_SM4_ALGORITHM = "SM4/ECB/PKCS5Padding";
-    public static final String ALGORITHM_NAME = "SM4";
-
-    private final Cipher cipher;
+    private final BufferedBlockCipher cipher;
 
     public Sm4Cipher(EncryptionConfig encryptionConfig, boolean encrypting) {
         super(encryptionConfig, encrypting);
-        try {
-            cipher = Cipher.getInstance(Sm4Cipher.DEFAULT_SM4_ALGORITHM, BouncyCastleProvider.PROVIDER_NAME);
-        } catch (NoSuchAlgorithmException | NoSuchProviderException | NoSuchPaddingException e) {
-            throw new RuntimeException(e);
-        }
         byte[] key = new byte[KEY_LENGTH];
         byte[] inputKey = encryptionConfig.getKey().getBytes();
         System.arraycopy(inputKey, 0, key, 0, Math.min(inputKey.length, key.length));
-        Key sm4Key = new SecretKeySpec(key, ALGORITHM_NAME);
-        try {
-            cipher.init(encrypting ? Cipher.ENCRYPT_MODE : Cipher.DECRYPT_MODE, sm4Key);
-        } catch (InvalidKeyException e) {
-            throw new RuntimeException(e);
-        }
+        this.cipher = new PaddedBufferedBlockCipher(new SM4Engine(), new PKCS7Padding());
+        cipher.init(encrypting, new KeyParameter(key));
     }
 
     @Override
     protected byte[] innerEncrypt(byte[] plainText) throws Exception {
-        return cipher.doFinal(plainText);
+        byte[] crypto = new byte[cipher.getOutputSize(plainText.length)];
+        int len = cipher.processBytes(plainText, 0, plainText.length, crypto, 0);
+        len += cipher.doFinal(crypto, len);
+        if (len == crypto.length) {
+            return crypto;
+        }
+        byte[] result = new byte[len];
+        System.arraycopy(crypto, 0, result, 0, len);
+        return result;
     }
 
     @Override
     protected byte[] innerDecrypt(byte[] crypto, int offset, int length) throws Exception {
-        return cipher.doFinal(crypto, offset, length);
+        byte[] output = new byte[cipher.getOutputSize(length)];
+        int len = cipher.processBytes(crypto, offset, length, output, 0);
+        len += cipher.doFinal(output, len);
+        byte[] result = new byte[len];
+        System.arraycopy(output, 0, result, 0, len);
+        return result;
     }
 
     @Override
     public void reset() {
-
+        cipher.reset();
     }
 }

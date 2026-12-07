@@ -24,6 +24,7 @@ import model.db.FieldMetaInfo;
 import model.db.TableFieldMetaInfo;
 import model.db.TableTopology;
 import model.encrypt.BaseCipher;
+import model.mask.AbstractDataMasker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import store.FileStorage;
@@ -81,6 +82,7 @@ public class DirectExportWorker extends BaseExportWorker {
      * 注意与压缩模式的兼容性
      */
     private final boolean isWithHeader;
+    private final Charset charset;
     private CountDownLatch countDownLatch;
     private Semaphore permitted;
 
@@ -122,6 +124,7 @@ public class DirectExportWorker extends BaseExportWorker {
         this.maxLine = maxLine;
         this.filename = filename;
         this.isWithHeader = isWithHeader;
+        this.charset = charset;
         this.cipher = cipher;
         initFileSeq();
         this.fileWriter = initFileWriter(charset, fileStorage);
@@ -220,8 +223,12 @@ public class DirectExportWorker extends BaseExportWorker {
             } else {
                 produceDataByLine();
             }
+            if (produceError != null) {
+                throw new RuntimeException(produceError);
+            }
         } catch (Exception e) {
-            logger.error(e.getMessage());
+            logger.error("导出 {} 数据失败：{}", topology, e.getMessage(), e);
+            throw new RuntimeException(e);
         } finally {
             afterRun();
         }
@@ -304,19 +311,31 @@ public class DirectExportWorker extends BaseExportWorker {
             int colNum = rs.getMetaData().getColumnCount();
             int line = 0;
             while (rs.next()) {
+                if (isLimitLine() && curLineNum >= maxLine) {
+                    // 按行导出路径同样需要按 -L 切分文件
+                    createNewPartFile();
+                }
                 line++;
                 String[] values = new String[colNum];
                 for (int i = 1; i < colNum + 1; i++) {
                     String value = rs.getString(i);
+                    if (value != null && columnDataMaskerList != null) {
+                        AbstractDataMasker masker = columnDataMaskerList.get(i - 1);
+                        if (masker != null) {
+                            value = new String(masker.doMask(value.getBytes(charset)), charset);
+                        }
+                    }
                     values[i - 1] = value != null ? value : FileUtil.NULL_ESC_STR;
                 }
                 fileWriter.writeLine(values);
+                curLineNum++;
                 if (line % 1000 == 0) {
                     logger.info("{} 当前已写入行数: {} ", filename, line);
                 }
             }
         } catch (SQLException e) {
-            e.printStackTrace();
+            // 导出失败必须显式报错，避免静默生成空文件
+            throw new RuntimeException("导出数据失败: " + e.getMessage(), e);
         }
     }
 
