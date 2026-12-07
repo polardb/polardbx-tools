@@ -79,6 +79,14 @@ public class TpchInsert2Consumer implements WorkHandler<BatchInsertSql2Event> {
                     logger.error(sql.substring(0, Math.min(32, sql.length())) + ", due to " + e.getMessage());
                 }
             }
+            // 回滚当前事务 避免finally中恢复auto-commit时提交半个事务
+            if (conn != null) {
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackEx) {
+                    logger.warn("Rollback failed: {}", rollbackEx.getMessage(), rollbackEx);
+                }
+            }
             consumerContext.setException(e);
             throw new RuntimeException(e);
         } finally {

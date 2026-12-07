@@ -39,12 +39,12 @@ public class S3FileWriter implements IFileWriter {
 
     @Override
     public void finishLastFile() {
-        try {
-            fileStorage.put(fileName, fileName);
-        } finally {
-            // delete local file even if exception occurs
-            FileUtils.deleteQuietly(new File(fileName));
-        }
+        // 先让底层writer完成封口(flush/GZIP finish/XLSX写盘) 再上传
+        // 否则上传的是不完整的文件
+        fileWriter.close();
+        fileStorage.put(fileName, fileName);
+        // 仅在上传成功后删除本地临时文件 失败时保留现场以便排查与重试
+        FileUtils.deleteQuietly(new File(fileName));
     }
 
     @Override
