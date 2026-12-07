@@ -170,6 +170,12 @@ public class DdlImportWorker {
             logger.info("正在执行 DDL 语句: {}", sql);
             stmt.execute(sql);
         } catch (SQLException e) {
+            // 目标库已存在是正常场景（连接串要求库先存在），与 submitDDL 的 already exists 容忍一致
+            if (StringUtils.containsIgnoreCase(e.getMessage(), "already exists")
+                || StringUtils.containsIgnoreCase(e.getMessage(), "database exists")) {
+                logger.warn("Skip existing object: {}", e.getMessage());
+                return;
+            }
             logger.error(e.getMessage());
             throw new RuntimeException(e);
         }

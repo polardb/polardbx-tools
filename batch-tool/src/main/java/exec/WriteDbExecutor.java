@@ -24,6 +24,7 @@ import datasource.DataSourceConfig;
 import exception.DatabaseException;
 import model.ConsumerExecutionContext;
 import model.ProducerExecutionContext;
+import model.config.CompressMode;
 import model.config.GlobalVar;
 import model.config.QuoteEncloseMode;
 import model.db.PartitionKey;
@@ -220,15 +221,29 @@ public abstract class WriteDbExecutor extends BaseExecutor {
             return true;
         }
         if (producerExecutionContext.getQuoteEncloseMode() == QuoteEncloseMode.FORCE) {
+            rejectCompressedFileOnLineReader();
             return false;
         }
         if (!producerExecutionContext.getEncryptionConfig().getEncryptionMode().isSupportStreamingBit()) {
+            rejectCompressedFileOnLineReader();
             return false;
         }
         if (!producerExecutionContext.getFileFormat().isSupportBlock()) {
+            rejectCompressedFileOnLineReader();
             return false;
         }
         return true;
+    }
+
+    /**
+     * 按行读取路径无法解压，压缩文件必须走块读取路径，否则会把压缩字节当明文错读
+     */
+    private void rejectCompressedFileOnLineReader() {
+        if (producerExecutionContext.getCompressMode() != CompressMode.NONE) {
+            throw new IllegalArgumentException(
+                "Compressed import requires block reading: use -quote NONE/AUTO instead of FORCE "
+                    + "and a file format supporting block reading");
+        }
     }
 
     protected void waitAndShutDown(CountDownLatch countDownLatch, AtomicInteger emittedDataCounter,
