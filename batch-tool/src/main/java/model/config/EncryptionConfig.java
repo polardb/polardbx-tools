@@ -16,6 +16,9 @@
 
 package model.config;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Objects;
 
@@ -56,8 +59,28 @@ public class EncryptionConfig {
         }
         return "{" +
             "encryptionMode=" + encryptionMode +
-            ", key='" + key + '\'' +
+            ", keyHash='" + keyHash() + '\'' +
             '}';
+    }
+
+    /**
+     * 只输出密钥指纹，避免日志泄露明文密钥；
+     * 指纹变化仍可用于断点文件的上下文比对
+     */
+    private String keyHash() {
+        if (key == null) {
+            return "null";
+        }
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(8);
+            for (int i = 0; i < 4; i++) {
+                sb.append(String.format("%02x", digest[i]));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            return "unknown";
+        }
     }
 
     @Override

@@ -30,12 +30,17 @@ public enum EncryptionMode {
     }
 
     static EncryptionMode fromString(String encryptionMode) {
-        switch (encryptionMode.toUpperCase()) {
+        if (encryptionMode == null) {
+            throw new IllegalArgumentException("Encryption mode must not be null, supported: NONE | AES | SM4");
+        }
+        // 允许 AES_CBC / AES-CBC 等写法
+        String normalized = encryptionMode.trim().toUpperCase().replace('_', '-');
+        switch (normalized) {
         case "NONE":
+        case "DEFAULT":
             return NONE;
         case "CAESAR":
             return CAESAR;
-        case "DEFAULT":
         case "AES":
         case "AES-CBC":
             return AES_CBC;
@@ -43,7 +48,8 @@ public enum EncryptionMode {
         case "SM4-ECB":
             return SM4_ECB;
         default:
-            throw new IllegalArgumentException("Unrecognized encryption mode: " + encryptionMode);
+            throw new IllegalArgumentException("Unrecognized encryption mode: " + encryptionMode
+                + ", supported: NONE | AES (AES-CBC) | SM4 (SM4-ECB)");
         }
     }
 

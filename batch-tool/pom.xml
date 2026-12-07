@@ -19,21 +19,21 @@
         <file_encoding>UTF-8</file_encoding>
         <!-- Log libs -->
         <slf4j_version>1.7.36</slf4j_version>
-        <logback_version>1.2.3</logback_version>
+        <logback_version>1.2.11</logback_version>
         <!-- db -->
-        <mysql_connector_version>8.0.16</mysql_connector_version>
+        <mysql_connector_version>8.0.28</mysql_connector_version>
         <druid.version>1.2.8</druid.version>
         <!-- disruptor-->
         <disruptor.version>3.4.2</disruptor.version>
 
         <commons-lang.version>2.6</commons-lang.version>
-        <commons-io.version>2.6</commons-io.version>
+        <commons-io.version>2.8.0</commons-io.version>
         <commons-cli.version>1.4</commons-cli.version>
-        <fastjson.version>2.0.7</fastjson.version>
+        <fastjson.version>2.0.40</fastjson.version>
         <opencsv.version>5.6</opencsv.version>
-        <guava.version>27.0.1-jre</guava.version>
+        <guava.version>33.0.0-jre</guava.version>
         <javax-validation.version>2.0.0.Final</javax-validation.version>
-        <bouncycastle.version>1.60</bouncycastle.version>
+        <bouncycastle.version>1.70</bouncycastle.version>
         <easy-excel.version>3.0.5</easy-excel.version>
         <snakeyaml.version>1.30</snakeyaml.version>
         <aws-s3.version>2.28.29</aws-s3.version>
@@ -140,6 +140,17 @@
             <groupId>com.google.guava</groupId>
             <artifactId>guava</artifactId>
             <version>${guava.version}</version>
+            <exclusions>
+                <!-- 纯注解依赖，离线仓库缺失时排除，不影响运行时 -->
+                <exclusion>
+                    <groupId>org.checkerframework</groupId>
+                    <artifactId>checker-qual</artifactId>
+                </exclusion>
+                <exclusion>
+                    <groupId>com.google.errorprone</groupId>
+                    <artifactId>error_prone_annotations</artifactId>
+                </exclusion>
+            </exclusions>
         </dependency>
         <dependency>
             <groupId>junit</groupId>
@@ -234,7 +245,13 @@
                 </executions>
             </plugin>
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+            </plugin>
+            <plugin>
                 <artifactId>maven-assembly-plugin</artifactId>
+                <version>3.7.1</version>
                 <executions>
                     <!-- bind assembly:single to the package phase -->
                     <execution>

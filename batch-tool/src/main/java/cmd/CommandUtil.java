@@ -28,6 +28,7 @@ import model.config.CompressMode;
 import model.config.ConfigConstant;
 import model.config.DdlMode;
 import model.config.EncryptionConfig;
+import model.config.EncryptionMode;
 import model.config.ExportConfig;
 import model.config.FileFormat;
 import model.config.FileLineRecord;
@@ -411,7 +412,13 @@ public class CommandUtil {
         if (result.hasOption(ARG_SHORT_ENCRYPTION)) {
             String encryptionMode = result.getOptionValue(ARG_SHORT_ENCRYPTION);
             String key = result.getOptionValue(ARG_SHORT_KEY);
-            return EncryptionConfig.parse(encryptionMode, key);
+            EncryptionConfig config = EncryptionConfig.parse(encryptionMode, key);
+            if (config.getEncryptionMode() != EncryptionMode.NONE
+                && StringUtils.isBlank(config.getKey())) {
+                throw new IllegalArgumentException(
+                    "Encryption key must be set when encryption is enabled (use -key)");
+            }
+            return config;
         }
         return ConfigConstant.DEFAULT_ENCRYPTION_CONFIG;
     }
@@ -435,8 +442,17 @@ public class CommandUtil {
 
     private static int getReadBlockSizeInMb(ConfigResult result) {
         if (result.hasOption(ARG_SHORT_READ_BLOCK_SIZE)) {
-            return Integer.parseInt(
-                result.getOptionValue(ARG_SHORT_READ_BLOCK_SIZE));
+            String rawSize = result.getOptionValue(ARG_SHORT_READ_BLOCK_SIZE);
+            int size;
+            try {
+                size = Integer.parseInt(rawSize);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Illegal read size: " + rawSize);
+            }
+            if (size <= 0) {
+                throw new IllegalArgumentException("Read size should be a positive integer, but was: " + rawSize);
+            }
+            return size;
         }
         return ConfigConstant.DEFAULT_READ_BLOCK_SIZE_IN_MB;
     }
@@ -584,7 +600,14 @@ public class CommandUtil {
                 throw new IllegalArgumentException("Export way should be unique");
             }
             exportConfig.setExportWay(ExportConfig.ExportWay.MAX_LINE_NUM_IN_SINGLE_FILE);
-            exportConfig.setMaxLine(Integer.parseInt(result.getOptionValue(ARG_SHORT_LINE)));
+            String rawMaxLine = result.getOptionValue(ARG_SHORT_LINE);
+            int maxLine;
+            try {
+                maxLine = Integer.parseInt(rawMaxLine);
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("Illegal max line: " + rawMaxLine);
+            }
+            exportConfig.setMaxLine(maxLine);
         }
     }
 
@@ -772,7 +795,7 @@ public class CommandUtil {
     }
 
     private static boolean getTrimRight(ConfigResult result) {
-        return !result.getBooleanFlag(ARG_TRIM_RIGHT);
+        return result.getBooleanFlag(ARG_TRIM_RIGHT);
     }
 
     private static BenchmarkMode getBenchmarkMode(ConfigResult result) {

@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static model.config.GlobalVar.DDL_PARALLELISM;
 import static model.config.GlobalVar.DDL_RETRY_COUNT;
@@ -53,6 +54,7 @@ public class DdlImportWorker {
     private final ExecutorService ddlThreadPool =
         MyThreadPool.createUnboundedFixedExecutor("DDL-importer", DDL_PARALLELISM);
     private final AtomicInteger taskCount = new AtomicInteger(0);
+    private final AtomicReference<Throwable> ddlError = new AtomicReference<>();
     private volatile String useDbSql = null;
 
     public static DdlImportWorker fromFiles(List<FileLineRecord> fileRecords, DataSource dataSource) {
@@ -114,8 +116,12 @@ public class DdlImportWorker {
             try {
                 Thread.sleep(sleepTimeMillis);
             } catch (InterruptedException e) {
-                e.printStackTrace();
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("Interrupted when waiting for ddl import", e);
             }
+        }
+        if (ddlError.get() != null) {
+            throw new RuntimeException("Failed to import ddl", ddlError.get());
         }
         logger.info("DDL语句导入完毕");
     }
@@ -186,9 +192,10 @@ public class DdlImportWorker {
                 }
             } catch (SQLException e) {
                 String msg = e.getMessage();
-                try (Connection conn = dataSource.getConnection();
-                    Statement stmt = conn.createStatement()) {
-                    if (!StringUtils.containsIgnoreCase(msg, "already exists")) {
+                boolean alreadyExists = StringUtils.containsIgnoreCase(msg, "already exists");
+                if (!alreadyExists) {
+                    try (Connection conn = dataSource.getConnection();
+                        Statement stmt = conn.createStatement()) {
                         int retryCount = 0;
                         for (; retryCount < DDL_RETRY_COUNT; retryCount++) {
                             try {
@@ -196,16 +203,17 @@ public class DdlImportWorker {
                                 stmt.execute(sql);
                                 break;
                             } catch (SQLException e2) {
-                                e2.printStackTrace();
+                                logger.warn("Retry {} failed: {}", retryCount + 1, e2.getMessage());
                             }
                         }
                         if (retryCount < DDL_RETRY_COUNT) {
                             // 重试成功
                             return;
                         }
+                    } catch (Exception e1) {
+                        logger.error("Failed to retry due to [{}]", e1.getMessage());
                     }
-                } catch (Exception e1) {
-                    logger.error("Failed to retry due to [{}]", e1.getMessage());
+                    ddlError.compareAndSet(null, e);
                 }
                 logger.error("Failed to import DDL: [{}] due to [{}]", sql, msg);
             } finally {
