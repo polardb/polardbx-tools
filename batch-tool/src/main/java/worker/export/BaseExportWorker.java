@@ -80,6 +80,11 @@ public abstract class BaseExportWorker implements Runnable {
      */
     protected long rowCount = 0;
 
+    /**
+     * 导出过程中的异常 失败必须向上传播 不能静默生成空文件
+     */
+    protected volatile Exception produceError;
+
     protected BaseExportWorker(DataSource druid, String logicalTableName,
                                TableTopology topology,
                                TableFieldMetaInfo tableFieldMetaInfo,
@@ -169,8 +174,8 @@ public abstract class BaseExportWorker implements Runnable {
             }
             afterProduceData();
         } catch (SQLException | IOException e) {
-            e.printStackTrace();
-            logger.error("{} 导出发生错误: {}", topology, e.getMessage());
+            produceError = e;
+            logger.error("{} 导出发生错误: {}", topology, e.getMessage(), e);
         } finally {
             IOUtil.close(os);
             CountStat.addDbRowCount(rowCount);
@@ -189,9 +194,16 @@ public abstract class BaseExportWorker implements Runnable {
 
     /**
      * 根据引号模式来写入字段值
+     * 脱敏与引号模式无关 对所有模式生效
      * @param columnIdx 从 0 开始
      */
     protected void writeFieldValue(ByteArrayOutputStream os, byte[] value, int columnIdx) throws IOException {
+        if (columnDataMaskerList != null) {
+            AbstractDataMasker masker = columnDataMaskerList.get(columnIdx);
+            if (masker != null) {
+                value = masker.doMask(value);
+            }
+        }
         switch (quoteEncloseMode) {
         case NONE:
             FileUtil.writeToByteArrayStream(os, value);
@@ -200,9 +212,6 @@ public abstract class BaseExportWorker implements Runnable {
             FileUtil.writeToByteArrayStreamWithQuote(os, value);
             break;
         case AUTO:
-            if (columnDataMaskerList != null && columnDataMaskerList.get(columnIdx) != null) {
-                value = columnDataMaskerList.get(columnIdx).doMask(value);
-            }
             boolean isStringType = isStringTypeList.get(columnIdx);
             if (!isStringType) {
                 FileUtil.writeToByteArrayStream(os, value);
@@ -251,5 +260,9 @@ public abstract class BaseExportWorker implements Runnable {
 
     public void setWithLastSep(boolean withLastSep) {
         isWithLastSep = withLastSep;
+    }
+
+    public Exception getProduceError() {
+        return produceError;
     }
 }

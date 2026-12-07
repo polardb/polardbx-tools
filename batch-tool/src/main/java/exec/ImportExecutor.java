@@ -26,6 +26,8 @@ import exception.DatabaseException;
 import model.config.BenchmarkMode;
 import model.config.ConfigConstant;
 import model.config.DdlMode;
+import model.config.EncryptionMode;
+import model.config.FileLineRecord;
 import org.apache.commons.collections.CollectionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +51,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class ImportExecutor extends WriteDbExecutor {
     private static final Logger logger = LoggerFactory.getLogger(ImportExecutor.class);
@@ -61,8 +64,9 @@ public class ImportExecutor extends WriteDbExecutor {
 
     @Override
     protected void handleSingleTableInner(String tableName) throws Exception {
-        if (producerExecutionContext.isSingleThread()
-            && consumerExecutionContext.isSingleThread()) {
+        // 加密文件为二进制记录格式，按行读取insert模式无法解析，走通用导入管线
+        if (producerExecutionContext.isSingleThread() && consumerExecutionContext.isSingleThread()
+            && producerExecutionContext.getEncryptionConfig().getEncryptionMode() == EncryptionMode.NONE) {
             // 使用按行读取insert模式
             doSingleThreadImport(tableName);
         } else {
@@ -165,14 +169,19 @@ public class ImportExecutor extends WriteDbExecutor {
 
         configureFieldMetaInfo();
 
+        boolean hasFailure = false;
         for (String tableName : tableNames) {
             logger.info("开始导入表：{}", tableName);
             try {
                 handleSingleTable(tableName);
                 logger.info("导入数据到 {} 完成，导入计数：{}", tableName, CountStat.getDbRowCount());
             } catch (Exception e) {
+                hasFailure = true;
                 logger.error("导入数据到 {} 失败：{}", tableName, e.getMessage());
             }
+        }
+        if (hasFailure) {
+            throw new RuntimeException("Import failed, see logs for details");
         }
     }
 
@@ -250,14 +259,29 @@ public class ImportExecutor extends WriteDbExecutor {
     }
 
     private void doSingleThreadImport(String tableName) {
-        DirectImportWorker directImportWorker = new DirectImportWorker(dataSource, tableName,
+        // 按表名过滤数据文件 避免单线程导入把其他表的数据导入当前表
+        List<FileLineRecord> fileRecords = getFileRecordList(
+            producerExecutionContext.getDataFileLineRecordList(), tableName,
+            producerExecutionContext.getFilenamePrefix());
+        if (CollectionUtils.isEmpty(fileRecords)) {
+            throw new IllegalArgumentException("No filename matches table name with BatchTool format: " + tableName);
+        }
+        DirectImportWorker directImportWorker = new DirectImportWorker(dataSource, tableName, fileRecords,
             producerExecutionContext, consumerExecutionContext);
-        Thread importThread = new Thread(directImportWorker);
+        AtomicReference<Throwable> workerError = new AtomicReference<>();
+        Thread importThread = new Thread(directImportWorker, "direct-import-" + tableName);
+        importThread.setUncaughtExceptionHandler((t, e) -> workerError.set(e));
         importThread.start();
         try {
             importThread.join();
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             logger.error("Interrupted when waiting for finish", e);
+        }
+        Throwable error = workerError.get();
+        if (error != null) {
+            // 线程内的异常不会通过join传播 必须显式检查
+            throw new RuntimeException("导入数据到 " + tableName + " 失败", error);
         }
     }
 

@@ -50,7 +50,9 @@ import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -71,12 +73,17 @@ public class ShardingExportExecutor extends BaseExportExecutor {
     @Override
     void exportData() {
         List<String> tableNames = command.getTableNames();
+        boolean hasFailure = false;
         for (String tableName : tableNames) {
             try {
                 handleSingleTable(tableName);
             } catch (Exception e) {
+                hasFailure = true;
                 logger.error("导出 {} 数据失败：{}", tableName, e.getMessage());
             }
+        }
+        if (hasFailure) {
+            throw new RuntimeException("Export failed, see logs for details");
         }
     }
 
@@ -113,6 +120,7 @@ public class ShardingExportExecutor extends BaseExportExecutor {
             logger.info("导出表 {} 所有分片，总分片数：{}", tableName, topologyList.size());
         }
 
+        ExecutorService executor = null;
         try (Connection connection = dataSource.getConnection()) {
             boolean isBroadCast = DbUtil.isBroadCast(connection, tableName);
             if (isBroadCast) {
@@ -128,9 +136,10 @@ public class ShardingExportExecutor extends BaseExportExecutor {
             parallelism = parallelism > 0 ? parallelism : shardSize;
             Semaphore permitted = new Semaphore(parallelism, true);
 
-            ExecutorService executor = MyThreadPool.createExecutorWithEnsure(APP_NAME, shardSize);
+            executor = MyThreadPool.createExecutorWithEnsure(APP_NAME, shardSize);
             DirectExportWorker directExportWorker;
             CountDownLatch countDownLatch = SyncUtil.newMainCountDownLatch(shardSize);
+            List<Future<?>> pendingFutures = new ArrayList<>();
             switch (config.getExportWay()) {
             case MAX_LINE_NUM_IN_SINGLE_FILE:
             case DEFAULT:
@@ -142,12 +151,23 @@ public class ShardingExportExecutor extends BaseExportExecutor {
                         filePathPrefix + suffix, config);
                     directExportWorker.setCountDownLatch(countDownLatch);
                     directExportWorker.setPermitted(permitted);
-                    executor.submit(directExportWorker);
+                    pendingFutures.add(executor.submit(directExportWorker));
                 }
                 try {
                     countDownLatch.await();
                 } catch (InterruptedException e) {
                     logger.error("Interrupted when waiting for finish", e);
+                }
+                // 失败必须传播 不能静默当作导出成功
+                for (Future<?> future : pendingFutures) {
+                    try {
+                        future.get();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    } catch (ExecutionException e) {
+                        throw new RuntimeException("导出任务失败", e.getCause());
+                    }
                 }
                 break;
             case FIXED_FILE_NUM:
@@ -157,10 +177,14 @@ public class ShardingExportExecutor extends BaseExportExecutor {
             default:
                 throw new RuntimeException("Unsupported export exception: " + config.getExportWay());
             }
-            executor.shutdown();
             logger.info("导出 {} 数据完成，导出计数：{}", tableName, CountStat.getDbRowCount());
         } catch (DatabaseException | SQLException e) {
             logger.error(e.getMessage(), e);
+            throw new RuntimeException(e);
+        } finally {
+            if (executor != null) {
+                executor.shutdown();
+            }
         }
     }
 
@@ -200,6 +224,8 @@ public class ShardingExportExecutor extends BaseExportExecutor {
         workerPool.start(executor);
 
         ExecutorService producerExecutor = MyThreadPool.createExecutorWithEnsure("producer", producerCount);
+        List<Future<?>> producerFutures = new ArrayList<>();
+        RuntimeException producerError = null;
         // 每一个生产者最后的碎片数据处理
         if (producerCount >= consumerCount * 2 || consumerCount <= 4) {
             // 当生产者数量略大于消费者时 没必要轮询分配碎片
@@ -210,9 +236,10 @@ public class ShardingExportExecutor extends BaseExportExecutor {
                 producer.setPermitted(permitted);
                 producer.setWhereCondition(config.getWhereCondition());
                 producer.putDataMaskerMap(config.getColumnMaskerConfigMap());
-                producerExecutor.submit(producer);
+                producerFutures.add(producerExecutor.submit(producer));
             }
             waitForFinish(countDownLatch, emittedDataCounter);
+            producerError = getProducerError(producerFutures);
             workerPool.drainAndHalt();
         } else {
             Queue<ExportEvent> fragmentQueue = new ArrayBlockingQueue<>(producerCount);
@@ -226,11 +253,12 @@ public class ShardingExportExecutor extends BaseExportExecutor {
                 producer.putDataMaskerMap(config.getColumnMaskerConfigMap());
                 producer.setFragmentQueue(fragmentQueue);
                 producer.setPermitted(permitted);
-                producerExecutor.submit(producer);
+                producerFutures.add(producerExecutor.submit(producer));
             }
             CyclicAtomicInteger cyclicCounter = new CyclicAtomicInteger(consumerCount);
             // 待消费者消费结束
             waitForFinish(countDownLatch, emittedDataCounter);
+            producerError = getProducerError(producerFutures);
             workerPool.drainAndHalt();
             CountDownLatch fragmentCountLatch = SyncUtil.newMainCountDownLatch(consumerCount);
             // 再将碎片一次分配给每个文件
@@ -249,6 +277,26 @@ public class ShardingExportExecutor extends BaseExportExecutor {
             consumer.close();
         }
         producerExecutor.shutdown();
+        if (producerError != null) {
+            throw producerError;
+        }
+    }
+
+    /**
+     * 获取所有生产者任务中的第一个失败 若全部成功返回null
+     */
+    private RuntimeException getProducerError(List<Future<?>> producerFutures) {
+        for (Future<?> future : producerFutures) {
+            try {
+                future.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new RuntimeException(e);
+            } catch (ExecutionException e) {
+                return new RuntimeException("导出任务失败", e.getCause());
+            }
+        }
+        return null;
     }
 
     @Override

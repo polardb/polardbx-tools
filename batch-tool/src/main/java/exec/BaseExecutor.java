@@ -128,8 +128,8 @@ public abstract class BaseExecutor {
     /**
      * 获取当前导入表对应的文件路径
      */
-    private static List<FileLineRecord> getFileRecordList(List<FileLineRecord> allFilePathList, String tableName,
-                                                          String filenamePrefix) {
+    static List<FileLineRecord> getFileRecordList(List<FileLineRecord> allFilePathList, String tableName,
+                                                  String filenamePrefix) {
         if (allFilePathList == null || allFilePathList.isEmpty()) {
             throw new IllegalArgumentException("File path list cannot be empty");
         }
@@ -317,26 +317,33 @@ public abstract class BaseExecutor {
         // 开启线程工作
         WorkerPool<BatchLineEvent> workerPool = MyWorkerPool.createWorkerPool(ringBuffer, consumers);
         workerPool.start(consumerThreadPool);
+        AtomicBoolean poolHalted = new AtomicBoolean(false);
         try {
             producer.produce();
+            // 开启断点续传和insert ignore，并且不是测试读性能模式，才开始记录断点
+            if (usingBlockReader
+                && consumerExecutionContext.isInsertIgnoreAndResumeEnabled()
+                && !consumerExecutionContext.isReadProcessFileOnly()) {
+                checkConsumeProgress((ReadFileWithBlockProducer) producer, consumers);
+            }
+            waitForFinish(countDownLatch, emittedDataCounter, producerExecutionContext, consumerExecutionContext);
+            workerPool.drainAndHalt();
+            poolHalted.set(true);
         } catch (Exception e) {
             logger.error(e.getMessage());
             throw new RuntimeException(e);
-        }
-        // 开启断点续传和insert ignore，并且不是测试读性能模式，才开始记录断点
-        if (usingBlockReader
-            && consumerExecutionContext.isInsertIgnoreAndResumeEnabled()
-            && !consumerExecutionContext.isReadProcessFileOnly()) {
-            checkConsumeProgress((ReadFileWithBlockProducer) producer, consumers);
-        }
-        waitForFinish(countDownLatch, emittedDataCounter, producerExecutionContext, consumerExecutionContext);
-        workerPool.drainAndHalt();
-        producerThreadPool.shutdownNow();
-        consumerThreadPool.shutdownNow();
-        try {
-            producer.close();
-        } catch (Exception e) {
-            logger.warn(e.getMessage());
+        } finally {
+            // 无论成功失败都必须停掉线程池与RingBuffer 否则非daemon线程会导致进程无法退出
+            if (!poolHalted.get()) {
+                workerPool.halt();
+            }
+            producerThreadPool.shutdownNow();
+            consumerThreadPool.shutdownNow();
+            try {
+                producer.close();
+            } catch (Exception e) {
+                logger.warn(e.getMessage());
+            }
         }
 
         if (usingBlockReader) {
@@ -382,6 +389,10 @@ public abstract class BaseExecutor {
             // 等待消费者消费完成
             int remain;
             while ((remain = emittedDataCounter.get()) > 0) {
+                if (producerContext.getException() != null || consumerContext.getException() != null) {
+                    logger.warn("Early exit because of worker exception, remaining data: {}", remain);
+                    break;
+                }
                 Thread.sleep(500);
             }
         } catch (InterruptedException e) {

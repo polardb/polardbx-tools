@@ -60,6 +60,7 @@ public abstract class WriteDbExecutor extends BaseExecutor {
     protected ProducerExecutionContext producerExecutionContext;
     protected ConsumerExecutionContext consumerExecutionContext;
     protected List<String> tableNames;
+    private ScheduledThreadPoolExecutor consumeProgressScheduler;
 
     public WriteDbExecutor(DataSourceConfig dataSourceConfig, DruidDataSource druid,
                            BaseOperateCommand baseCommand) {
@@ -159,9 +160,9 @@ public abstract class WriteDbExecutor extends BaseExecutor {
      */
     @Override
     protected void checkConsumeProgress(ReadFileWithBlockProducer producers, BaseWorkHandler[] consumers) {
-        ScheduledThreadPoolExecutor checkConsumePartFinishScheduler = new ScheduledThreadPoolExecutor(1,
+        consumeProgressScheduler = new ScheduledThreadPoolExecutor(1,
             r -> new Thread(r, "[check-progress-thread]"));
-        checkConsumePartFinishScheduler.scheduleAtFixedRate(() -> {
+        consumeProgressScheduler.scheduleAtFixedRate(() -> {
             AtomicBoolean[] produceProgress = producers.getFileDoneList();
             long nextDoBlockIndex;
             for (int i = producerExecutionContext.getNextFileIndex(); i < produceProgress.length; ++i) {
@@ -196,12 +197,17 @@ public abstract class WriteDbExecutor extends BaseExecutor {
             logger.info("下一个文件 {}", producerExecutionContext.getNextFileIndex());
             logger.info("下一数据块 {}", producerExecutionContext.getNextBlockIndex());
         }, 30, 60, TimeUnit.SECONDS);
-        checkConsumePartFinishScheduler.shutdown();
     }
 
     @Override
     protected void onWorkFinished() {
-        producerExecutionContext.saveToHistoryFile(true);
+        if (consumeProgressScheduler != null) {
+            consumeProgressScheduler.shutdown();
+            consumeProgressScheduler = null;
+        }
+        // 只有成功结束才能标记为已完成断点
+        // 失败时保留当前进度 续传时从最近一次保存的断点继续
+        producerExecutionContext.saveToHistoryFile(!hasFatalException());
     }
 
     @Override

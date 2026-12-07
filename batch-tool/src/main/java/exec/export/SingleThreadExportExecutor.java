@@ -33,9 +33,12 @@ import worker.factory.ExportWorkerFactory;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 
 import static model.config.ConfigConstant.APP_NAME;
 
@@ -44,6 +47,7 @@ public class SingleThreadExportExecutor extends BaseExportExecutor {
 
     private ExecutorService executor = null;
     private CountDownLatch countDownLatch = null;
+    private final List<Future<?>> pendingFutures = new ArrayList<>();
 
     public SingleThreadExportExecutor(DataSourceConfig dataSourceConfig,
                                       DruidDataSource druid,
@@ -63,20 +67,40 @@ public class SingleThreadExportExecutor extends BaseExportExecutor {
             CountStat.getTableRowCount(tableName);
         }
         startStatLog();
+        pendingFutures.clear();
+        boolean hasFailure = false;
         for (String tableName : tableNames) {
             try {
                 handleSingleTable(tableName);
             } catch (Exception e) {
+                hasFailure = true;
                 logger.error("导出 {} 数据失败：{}", tableName, e.getMessage());
             }
         }
         try {
             countDownLatch.await();
-            executor.shutdown();
         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             throw new RuntimeException(e);
+        } finally {
+            executor.shutdown();
+        }
+        // 检查每个导出任务的执行结果 失败必须传播 而不是静默退出0
+        for (Future<?> future : pendingFutures) {
+            try {
+                future.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException(e);
+            } catch (ExecutionException e) {
+                hasFailure = true;
+                logger.error("导出任务失败：{}", e.getCause().getMessage(), e.getCause());
+            }
         }
         stopStatLog();
+        if (hasFailure) {
+            throw new RuntimeException("Export failed, see logs for details");
+        }
     }
 
     /**
@@ -93,10 +117,12 @@ public class SingleThreadExportExecutor extends BaseExportExecutor {
                 tableName, new TableTopology(tableName), tableFieldMetaInfo,
                 fileName, config);
             directExportWorker.setCountDownLatch(countDownLatch);
-            executor.submit(directExportWorker);
+            pendingFutures.add(executor.submit(directExportWorker));
             logger.info("开始导出表 {} 到文件 {}", tableName, fileName);
         } catch (DatabaseException | SQLException e) {
             logger.error(e.getMessage(), e);
+            // 该表不会提交任何worker 必须释放门闩 否则永久挂起
+            countDownLatch.countDown();
         }
     }
 
