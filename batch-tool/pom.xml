@@ -35,7 +35,7 @@
         <javax-validation.version>2.0.0.Final</javax-validation.version>
         <bouncycastle.version>1.70</bouncycastle.version>
         <easy-excel.version>3.0.5</easy-excel.version>
-        <snakeyaml.version>1.30</snakeyaml.version>
+        <snakeyaml.version>2.2</snakeyaml.version>
         <aws-s3.version>2.28.29</aws-s3.version>
         <oss.version>3.17.4</oss.version>
     </properties>
