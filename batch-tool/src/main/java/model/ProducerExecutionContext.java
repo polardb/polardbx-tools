@@ -22,6 +22,8 @@ import model.config.ConfigConstant;
 import model.config.FileLineRecord;
 import model.config.QuoteEncloseMode;
 import org.apache.commons.lang.StringUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.BufferedWriter;
 import java.io.File;
@@ -39,6 +41,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 读取文件的工作线程上下文
  */
 public class ProducerExecutionContext extends BaseConfig {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProducerExecutionContext.class);
 
     private ThreadPoolExecutor producerExecutor;
 
@@ -203,17 +207,33 @@ public class ProducerExecutionContext extends BaseConfig {
         }
         setHistoryFile(historyFile);
         File file = new File(historyFile);
-        Scanner fromFile = null;
-        try {
-            if (file.exists()) {
-                fromFile = new Scanner(file);
-                setContextString(fromFile.nextLine());
-                setNextFileIndex(fromFile.nextInt());
-                setNextBlockIndex(fromFile.nextLong());
+        if (!file.exists()) {
+            return;
+        }
+        // 断点内容必须先完整校验再使用 残缺/非法内容不能带入后续初始化
+        try (Scanner scanner = new Scanner(file)) {
+            if (!scanner.hasNextLine()) {
+                throw new IllegalArgumentException("empty history file");
             }
-        } catch (IOException e) {
-            fromFile.close();
-            e.printStackTrace();
+            String savedContext = scanner.nextLine();
+            if (!scanner.hasNextInt()) {
+                throw new IllegalArgumentException("missing nextFileIndex");
+            }
+            int savedFileIndex = scanner.nextInt();
+            if (!scanner.hasNextLong()) {
+                throw new IllegalArgumentException("missing nextBlockIndex");
+            }
+            long savedBlockIndex = scanner.nextLong();
+            if (savedFileIndex < 0 || savedBlockIndex < 0) {
+                throw new IllegalArgumentException("negative checkpoint index");
+            }
+            setContextString(savedContext);
+            setNextFileIndex(savedFileIndex);
+            setNextBlockIndex(savedBlockIndex);
+        } catch (Exception e) {
+            logger.warn("Ignore invalid history file {}: {}", historyFile, e.getMessage());
+            setNextFileIndex(0);
+            setNextBlockIndex(0);
         }
     }
 

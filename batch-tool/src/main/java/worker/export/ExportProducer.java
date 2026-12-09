@@ -64,8 +64,12 @@ public class ExportProducer extends BaseExportWorker {
         beforeRun();
         try {
             produceData();
+            if (produceError != null) {
+                throw new RuntimeException(produceError);
+            }
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
+            throw new RuntimeException(e);
         } finally {
             afterRun();
         }

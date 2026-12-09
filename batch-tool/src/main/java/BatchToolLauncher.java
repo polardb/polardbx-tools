@@ -50,7 +50,7 @@ public class BatchToolLauncher {
             handleCmd(commandLine);
         } catch (Throwable e) {
             // 主线程异常
-            logger.error(e.getMessage());
+            logger.error("BatchTool 执行失败", e);
             System.exit(1);
         }
     }
@@ -93,6 +93,8 @@ public class BatchToolLauncher {
             BATCH_TOOL_INSTANCE.doBatchOp(command, dataSourceConfig);
         } catch (Exception e) {
             logger.error(e.getMessage(), e);
+            // 操作失败必须向上传播 由main转换为非零退出码
+            throw new RuntimeException(e);
         }
     }
 }

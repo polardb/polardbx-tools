@@ -95,9 +95,11 @@ public class ConfigArgOption {
     public static final ConfigArgOption ARG_SHORT_COMPRESS =
         of("comp", "compress", "Export or import compressed file (default NONE).", "NONE | GZIP");
     public static final ConfigArgOption ARG_SHORT_ENCRYPTION =
-        of("encrypt", "encrypt", "Export or import with encrypted file (default NONE).", "NONE | AES | SM4");
+        of("encrypt", "encrypt", "Export or import with encrypted file (default NONE).",
+            "NONE | AES (AES-CBC) | SM4 (SM4-ECB)");
     public static final ConfigArgOption ARG_SHORT_KEY =
-        of("key", "secretKey", "Secret key used during encryption.", "string-type key");
+        of("key", "secretKey", "Secret key used during encryption (required when -encrypt is not NONE).",
+            "string-type key");
     public static final ConfigArgOption ARG_SHORT_FILE_FORMAT =
         of("format", "fileFormat", "File format (default NONE).", "NONE | TXT | CSV | XLS | XLSX");
     public static final ConfigArgOption ARG_SHORT_MAX_ERROR =

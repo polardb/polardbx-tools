@@ -81,6 +81,11 @@ public class BlockReader extends FileBufferedBatchReader {
 
     @Override
     protected void readData() {
+        if (localProcessingFileIndex >= fileList.size()) {
+            // 断点标记为全部文件已完成 没有待处理数据
+            logger.info("No pending file to read, all files finished");
+            return;
+        }
         int curReadingPos;
         while (true) {
             if (context.getException() != null) {

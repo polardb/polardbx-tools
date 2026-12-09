@@ -69,23 +69,28 @@ public abstract class BaseExportExecutor extends BaseExecutor {
     @Override
     public void execute() {
         Thread ddlThread = null;
+        DdlExportWorker ddlWorker = null;
         switch (config.getDdlMode()) {
         case NO_DDL:
             exportData();
             break;
         case WITH_DDL:
-            ddlThread = exportDDL(false);
+            ddlWorker = createDdlExportWorker(false);
+            ddlThread = startDdlThread(ddlWorker);
             exportData();
             break;
         case WITH_DDL_PER_TABLE:
-            ddlThread = exportDDL(true);
+            ddlWorker = createDdlExportWorker(true);
+            ddlThread = startDdlThread(ddlWorker);
             exportData();
             break;
         case DDL_ONLY:
-            ddlThread = exportDDL(false);
+            ddlWorker = createDdlExportWorker(false);
+            ddlThread = startDdlThread(ddlWorker);
             break;
         case DDL_ONLY_PER_TABLE:
-            ddlThread = exportDDL(true);
+            ddlWorker = createDdlExportWorker(true);
+            ddlThread = startDdlThread(ddlWorker);
             break;
         default:
             throw new UnsupportedOperationException("DDL mode is not supported: " +
@@ -95,7 +100,11 @@ public abstract class BaseExportExecutor extends BaseExecutor {
             try {
                 ddlThread.join();
             } catch (InterruptedException e) {
-                e.printStackTrace();
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("Interrupted when waiting for ddl export", e);
+            }
+            if (ddlWorker.getError() != null) {
+                throw new RuntimeException("Failed to export ddl", ddlWorker.getError());
             }
         }
     }
@@ -105,15 +114,15 @@ public abstract class BaseExportExecutor extends BaseExecutor {
         logger.info("当前导出行数：{}", CountStat.getDbRowCount());
     }
 
-    private Thread exportDDL(boolean filePerTable) {
-        DdlExportWorker ddlExportWorker;
+    private DdlExportWorker createDdlExportWorker(boolean filePerTable) {
         if (command.isDbOperation()) {
-            ddlExportWorker = new DdlExportWorker(dataSource, command.getDbName(), config, filePerTable);
-        } else {
-            ddlExportWorker =
-                new DdlExportWorker(dataSource, command.getDbName(), command.getTableNames(), config, filePerTable);
+            return new DdlExportWorker(dataSource, command.getDbName(), config, filePerTable);
         }
-        Thread ddlThread = new Thread(ddlExportWorker);
+        return new DdlExportWorker(dataSource, command.getDbName(), command.getTableNames(), config, filePerTable);
+    }
+
+    private Thread startDdlThread(DdlExportWorker worker) {
+        Thread ddlThread = new Thread(worker, "ddl-exporter");
         ddlThread.start();
         return ddlThread;
     }

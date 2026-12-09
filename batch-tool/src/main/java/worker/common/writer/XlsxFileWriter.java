@@ -41,6 +41,7 @@ public class XlsxFileWriter implements IFileWriter {
     private Sheet sheet;
 
     private int curLine = 0;
+    private boolean closed = false;
 
     @Override
     public void nextFile(String fileName) {
@@ -48,6 +49,7 @@ public class XlsxFileWriter implements IFileWriter {
         this.wb = new SXSSFWorkbook();
         this.wb.setCompressTempFiles(true);
         this.sheet = wb.createSheet();
+        this.closed = false;
 
         File file = new File(fileName);
         FileUtils.deleteQuietly(file);
@@ -75,6 +77,10 @@ public class XlsxFileWriter implements IFileWriter {
 
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         try {
             wb.write(outputStream);
         } catch (IOException e) {

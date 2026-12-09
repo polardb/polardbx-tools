@@ -69,37 +69,42 @@ public class ParallelMergeExportConsumer extends MergeExportConsumer {
             count);
         AtomicInteger runningThreadCount = new AtomicInteger(count / 2);
 
-        logger.info("开始归并");
-
-        for (int i = 0; i < count; i += 2) {
-            MergeThread mergeThread = new MergeThread(orderedLists[i],
-                orderedLists[i + 1], linkedListQueue, runningThreadCount);
-            executor.submit(mergeThread);
-        }
-
-        // 最后归并到只有一个
-        while (runningThreadCount.get() + linkedListQueue.size() >= 2) {
-            logger.debug("当前队列大小 {}, 归并线程数 {} ", linkedListQueue.size(), runningThreadCount.get());
-            LinkedList<ParallelOrderByExportEvent> list1 = linkedListQueue.take();
-            logger.debug("Take后当前队列大小 {}, 归并线程数 {} ", linkedListQueue.size(), runningThreadCount.get());
-            LinkedList<ParallelOrderByExportEvent> list2 = linkedListQueue.take();
-            runningThreadCount.incrementAndGet();
-            MergeThread mergeThread = new MergeThread(list1, list2,
-                linkedListQueue, runningThreadCount);
-            executor.submit(mergeThread);
-        }
-
-        logger.debug("归并结束，队列长度为{}，开始写入文件", linkedListQueue.size());
-        // 确保最后会只剩一个
-        LinkedList<ParallelOrderByExportEvent> finalResult = linkedListQueue.take();
         try {
-            for (ParallelOrderByExportEvent parallelOrderByExportEvent : finalResult) {
-                writeToBuffer(parallelOrderByExportEvent.getData());
+            logger.info("开始归并");
+
+            for (int i = 0; i < count; i += 2) {
+                MergeThread mergeThread = new MergeThread(orderedLists[i],
+                    orderedLists[i + 1], linkedListQueue, runningThreadCount);
+                executor.submit(mergeThread);
             }
-        } catch (IOException e) {
-            logger.error(e.getMessage(), e);
+
+            // 最后归并到只有一个
+            while (runningThreadCount.get() + linkedListQueue.size() >= 2) {
+                logger.debug("当前队列大小 {}, 归并线程数 {} ", linkedListQueue.size(), runningThreadCount.get());
+                LinkedList<ParallelOrderByExportEvent> list1 = linkedListQueue.take();
+                logger.debug("Take后当前队列大小 {}, 归并线程数 {} ", linkedListQueue.size(), runningThreadCount.get());
+                LinkedList<ParallelOrderByExportEvent> list2 = linkedListQueue.take();
+                runningThreadCount.incrementAndGet();
+                MergeThread mergeThread = new MergeThread(list1, list2,
+                    linkedListQueue, runningThreadCount);
+                executor.submit(mergeThread);
+            }
+
+            logger.debug("归并结束，队列长度为{}，开始写入文件", linkedListQueue.size());
+            // 确保最后会只剩一个
+            LinkedList<ParallelOrderByExportEvent> finalResult = linkedListQueue.take();
+            try {
+                for (ParallelOrderByExportEvent parallelOrderByExportEvent : finalResult) {
+                    writeToBuffer(parallelOrderByExportEvent.getData());
+                }
+            } catch (IOException e) {
+                logger.error(e.getMessage(), e);
+            }
+            logger.info("写入文件结束");
+        } finally {
+            // 归并线程为非daemon线程 不关闭会导致进程无法退出
+            executor.shutdownNow();
         }
-        logger.info("写入文件结束");
     }
 
     private class MergeThread implements Runnable {

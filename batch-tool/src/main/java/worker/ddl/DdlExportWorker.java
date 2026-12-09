@@ -50,6 +50,8 @@ public class DdlExportWorker implements Runnable {
     private final boolean filePerTable;
     private final ExportConfig config;
 
+    private volatile Throwable error;
+
     private static final Pattern DB_MODE_PATTERN = Pattern.compile("/\\* MODE = '(.*)' \\*/$");
 
     public DdlExportWorker(DataSource druid, String dbName, ExportConfig config, boolean filePerTable) {
@@ -82,11 +84,15 @@ public class DdlExportWorker implements Runnable {
             beforeRun();
             exportDdl();
         } catch (Throwable t) {
-            t.printStackTrace();
-            logger.error(t.getMessage());
+            error = t;
+            logger.error("Failed to export ddl", t);
         } finally {
             afterRun();
         }
+    }
+
+    public Throwable getError() {
+        return error;
     }
 
     private void exportDdl() throws Throwable {

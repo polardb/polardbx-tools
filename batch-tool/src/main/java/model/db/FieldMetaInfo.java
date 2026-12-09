@@ -27,7 +27,6 @@ public class FieldMetaInfo {
      */
     private int index;
 
-    // todo 类型有待补充(blob)
     public static final ImmutableSet<String> STRING_TYPE_SET = ImmutableSet.of(
         "varchar",
         "char",
@@ -64,6 +63,9 @@ public class FieldMetaInfo {
 
     public static final ImmutableSet<String> BINARY_TYPE_SET = ImmutableSet.of(
         "blob",
+        "tinyblob",
+        "mediumblob",
+        "longblob",
         "binary",
         "varbinary",
         "bit"

@@ -16,10 +16,10 @@
 
 package worker.insert;
 
-import com.opencsv.CSVParser;
-import com.opencsv.CSVParserBuilder;
 import com.opencsv.CSVReader;
 import com.opencsv.CSVReaderBuilder;
+import com.opencsv.RFC4180Parser;
+import com.opencsv.RFC4180ParserBuilder;
 import com.opencsv.exceptions.CsvValidationException;
 import exception.DatabaseException;
 import model.ConsumerExecutionContext;
@@ -65,6 +65,7 @@ public class DirectImportWorker implements Runnable {
 
     public DirectImportWorker(DataSource dataSource,
                               String tableName,
+                              List<FileLineRecord> fileRecords,
                               ProducerExecutionContext producerContext,
                               ConsumerExecutionContext consumerContext) {
         if (producerContext.getSeparator().length() != 1) {
@@ -73,7 +74,7 @@ public class DirectImportWorker implements Runnable {
         this.sep = producerContext.getSeparator().charAt(0);
         this.dataSource = dataSource;
         this.tableName = tableName;
-        this.fileRecords = producerContext.getDataFileLineRecordList();
+        this.fileRecords = fileRecords;
         this.charset = producerContext.getCharset();
         this.fieldMetaInfoList = consumerContext.getTableFieldMetaInfo(tableName)
             .getFieldMetaInfoList();
@@ -84,7 +85,9 @@ public class DirectImportWorker implements Runnable {
 
     @Override
     public void run() {
-        CSVParser parser = new CSVParserBuilder().withSeparator(sep).build();
+        // 与通用导入管线(CsvReader)保持一致的解析语义：
+        // RFC4180不带反斜杠转义 保证\N不被吞掉 引号字段与多行语义一致
+        RFC4180Parser parser = new RFC4180ParserBuilder().withSeparator(sep).build();
         int curLine = 0;
         int curErrorCount = 0;
         String curFile = null;
@@ -102,7 +105,8 @@ public class DirectImportWorker implements Runnable {
                 curLine = startLine;
                 CSVReader reader = new CSVReaderBuilder(new InputStreamReader(
                     Files.newInputStream(Paths.get(filePath)), charset))
-                    .withCSVParser(parser).build();
+                    .withKeepCarriageReturn(true)
+                    .withCSVParser(parser).withMultilineLimit(GlobalVar.MAX_CSV_MULTI_LINE).build();
                 reader.skip(startLine - 1);
                 for (String[] values; (values = reader.readNext()) != null; ) {
                     try {
